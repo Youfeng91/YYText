@@ -18,9 +18,10 @@
 #define kBlinkDuration 0.5
 #define kBlinkFadeDuration 0.2
 #define kBlinkFirstDelay 0.1
-#define kTouchTestExtend 22.0 // 光标、选区手柄的触摸范围往外扩多少。原来 14，可触摸宽度约 30，不好抓
+#define kTouchTestExtend 22.0 // 光标的触摸范围往外扩多少。原来 14，可触摸宽度约 30，不好抓
+#define kTouchGrabberExtend 30.0 // 选区手柄的触摸范围往外扩多少。比光标的大：光标一直在，范围太大会抢走从它旁边起手的滚动
 #define kTouchDotExtend 12.0 // 手柄圆点那一头再多扩多少。原来 7
-#define kGrabberDotSize 14.0 // 选区手柄圆点的直径。原来 10，偏小
+#define kGrabberDotSize 18.0 // 选区手柄圆点的直径。原来 10，偏小
 
 
 @implementation YYSelectionGrabberDot
@@ -94,7 +95,7 @@
 }
 
 - (CGRect)touchRect {
-    CGRect rect = CGRectInset(self.frame, -kTouchTestExtend, -kTouchTestExtend);
+    CGRect rect = CGRectInset(self.frame, -kTouchGrabberExtend, -kTouchGrabberExtend);
     UIEdgeInsets insets = {0};
     if (_dotDirection == YYTextDirectionTop) {
         insets.top = -kTouchDotExtend;
