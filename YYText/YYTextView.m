@@ -147,6 +147,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     
     CGPoint _touchBeganPoint;
     CGPoint _trackingPoint;
+    CGPoint _grabberTrackOffset; ///< offset from the touch to the grabber line's center when the touch began on a grabber
     NSTimeInterval _touchBeganTime;
     NSTimeInterval _trackingTime;
     
@@ -430,14 +431,19 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     }
 }
 
+/// 拖选区手柄时用来定位的点（_containerView 坐标）：手指位置加上按下时手指到手柄竖线中心的偏移。
+/// 手柄的圆点挂在行外面，直接用手指位置的话一按下选区就会跳到上一行或下一行；
+/// 加上偏移后按下那一刻选区不动，之后跟着手指的位移走
+- (CGPoint)_grabberTrackingPoint {
+    return CGPointMake(_trackingPoint.x + _grabberTrackOffset.x, _trackingPoint.y + _grabberTrackOffset.y);
+}
+
 /// Update the `_selectedTextRange` to a new range by `_trackingPoint` and `_state.trackingGrabber`.
 - (void)_updateTextRangeByTrackingGrabber {
     if (!_state.trackingTouch || !_state.trackingGrabber) return;
     
     BOOL isStart = _state.trackingGrabber == kStart;
-    CGPoint magPoint = _trackingPoint;
-    magPoint.y += kMagnifierRangedTrackFix;
-    magPoint = [self _convertPointToLayout:magPoint];
+    CGPoint magPoint = [self _convertPointToLayout:[self _grabberTrackingPoint]];
     YYTextPosition *position = [_innerLayout positionForPoint:magPoint
                                                   oldPosition:(isStart ? _selectedTextRange.start : _selectedTextRange.end)
                                                 otherPosition:(isStart ? _selectedTextRange.end : _selectedTextRange.start)];
@@ -481,7 +487,8 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
         for (UIView *view = self; view; view = view.superview) {
             if ([view isKindOfClass:[UIScrollView class]] && view.superview) space = view.superview;
         }
-        CGPoint point = [_containerView convertPoint:CGPointMake(_trackingPoint.x, CGRectGetMidY(caret)) toView:space];
+        CGFloat x = _state.trackingGrabber ? [self _grabberTrackingPoint].x : _trackingPoint.x;
+        CGPoint point = [_containerView convertPoint:CGPointMake(x, CGRectGetMidY(caret)) toView:space];
         CGRect caretRect = [_containerView convertRect:caret toView:space];
         UITextLoupeSession *session = _loupeSession;
         if (!session) {
@@ -537,7 +544,9 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     }
     
     CGPoint magPoint = _trackingPoint;
-    if (_verticalForm) {
+    if (_state.trackingGrabber) {
+        magPoint = [self _grabberTrackingPoint];
+    } else if (_verticalForm) {
         magPoint.x += kMagnifierRangedTrackFix;
     } else {
         magPoint.y += kMagnifierRangedTrackFix;
@@ -1243,12 +1252,14 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
 
 /// Return the ranged magnifier popover offset from the baseline, base on `_trackingPoint`.
 - (CGFloat)_getMagnifierRangedOffset {
-    CGPoint magPoint = _trackingPoint;
+    CGPoint magPoint = _state.trackingGrabber ? [self _grabberTrackingPoint] : _trackingPoint;
     magPoint = [self _convertPointToLayout:magPoint];
-    if (_verticalForm) {
-        magPoint.x += kMagnifierRangedTrackFix;
-    } else {
-        magPoint.y += kMagnifierRangedTrackFix;
+    if (!_state.trackingGrabber) {
+        if (_verticalForm) {
+            magPoint.x += kMagnifierRangedTrackFix;
+        } else {
+            magPoint.y += kMagnifierRangedTrackFix;
+        }
     }
     YYTextPosition *position = [_innerLayout closestPositionToPoint:magPoint];
     NSUInteger lineIndex = [_innerLayout lineIndexForPosition:position];
@@ -2598,6 +2609,12 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
 
 #pragma mark - Override UIResponder
 
+/// 选区手柄的圆点会伸到输入框外面（第一行上面、最后一行下面），输入框不滚动、高度刚好包住文字时那里也要能抓到
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if ([super pointInside:point withEvent:event]) return YES;
+    return [_selectionView isGrabberContainsPoint:[self convertPoint:point toView:_containerView]];
+}
+
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     [self _updateIfNeeded];
     UITouch *touch = touches.anyObject;
@@ -2633,6 +2650,8 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                 [self _pauseScrollForTracking]; // disable scroll view
                 [self _hideMenu];
                 _state.trackingGrabber = [_selectionView isStartGrabberContainsPoint:point] ? kStart : kEnd;
+                CGRect grabberRect = (_state.trackingGrabber == kStart ? _selectionView.startGrabber : _selectionView.endGrabber).frame;
+                _grabberTrackOffset = CGPointMake(CGRectGetMidX(grabberRect) - point.x, CGRectGetMidY(grabberRect) - point.y);
                 _magnifierRangedOffset = [self _getMagnifierRangedOffset];
             } else {
                 if (_selectedTextRange.asRange.length == 0 && self.isFirstResponder) {
