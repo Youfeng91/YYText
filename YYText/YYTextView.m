@@ -138,6 +138,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     
     NSTimer *_longPressTimer;
     NSTimer *_autoScrollTimer;
+    NSHashTable<UIScrollView *> *_outerScrollViewsPaused; ///< outer scroll views whose pan is disabled while tracking caret/grabber
     CGFloat _autoScrollOffset; ///< current auto scroll offset which shoud add to scroll view
     NSInteger _autoScrollAcceleration; ///< an acceleration coefficient for auto scroll
     NSTimer *_selectionDotFixTimer; ///< fix the selection dot in window if the view is moved by parents
@@ -857,11 +858,11 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
         [self _removeHighlightAnimated:NO];
         if (_state.trackingTouch) {
             if (_state.trackingGrabber) {
-                self.panGestureRecognizer.enabled = NO;
+                [self _pauseScrollForTracking];
                 [self _hideMenu];
                 [self _showMagnifierRanged];
             } else if (self.isFirstResponder){
-                self.panGestureRecognizer.enabled = NO;
+                [self _pauseScrollForTracking];
                 _selectionView.caretBlinks = NO;
                 _state.trackingCaret = YES;
                 CGPoint trackingPoint = [self _convertPointToLayout:_trackingPoint];
@@ -886,7 +887,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                     [self _showMagnifierCaret];
                 }
             } else if (self.selectable) {
-                self.panGestureRecognizer.enabled = NO;
+                [self _pauseScrollForTracking];
                 _state.trackingPreSelect = YES;
                 _state.selectedWithoutEdit = NO;
                 [self _updateTextRangeByTrackingPreSelect];
@@ -1032,6 +1033,29 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     [self _updateSelectionView];
     
     self.panGestureRecognizer.enabled = self.scrollEnabled;
+    [self _resumeOuterScrollViews];
+}
+
+/// 拖光标、拖选区手柄期间停掉滚动。
+/// 自己不滚动、放在外层滚动视图里时（比如表单页里的几个输入框），外层的也要停，不然内容跟着手指上下走
+- (void)_pauseScrollForTracking {
+    self.panGestureRecognizer.enabled = NO;
+    for (UIView *view = self.superview; view; view = view.superview) {
+        if (![view isKindOfClass:[UIScrollView class]]) continue;
+        UIScrollView *scrollView = (UIScrollView *)view;
+        if (!scrollView.panGestureRecognizer.enabled) continue;
+        if (!_outerScrollViewsPaused) _outerScrollViewsPaused = [NSHashTable weakObjectsHashTable];
+        [_outerScrollViewsPaused addObject:scrollView];
+        scrollView.panGestureRecognizer.enabled = NO;
+    }
+}
+
+/// 只恢复 _pauseScrollForTracking 停掉的那几个，本来就不能滚的不动
+- (void)_resumeOuterScrollViews {
+    for (UIScrollView *scrollView in _outerScrollViewsPaused) {
+        scrollView.panGestureRecognizer.enabled = YES;
+    }
+    [_outerScrollViewsPaused removeAllObjects];
 }
 
 /// Start a timer to fix the selection dot.
@@ -2064,6 +2088,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     [_longPressTimer invalidate];
     [_autoScrollTimer invalidate];
     [_selectionDotFixTimer invalidate];
+    [self _resumeOuterScrollViews];
 }
 
 - (void)scrollRangeToVisible:(NSRange)range {
@@ -2555,7 +2580,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
             [self _showHighlightAnimated:NO];
         } else {
             if ([_selectionView isGrabberContainsPoint:point]) { // track grabber
-                self.panGestureRecognizer.enabled = NO; // disable scroll view
+                [self _pauseScrollForTracking]; // disable scroll view
                 [self _hideMenu];
                 _state.trackingGrabber = [_selectionView isStartGrabberContainsPoint:point] ? kStart : kEnd;
                 _magnifierRangedOffset = [self _getMagnifierRangedOffset];
@@ -2563,7 +2588,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                 if (_selectedTextRange.asRange.length == 0 && self.isFirstResponder) {
                     if ([_selectionView isCaretContainsPoint:point]) { // track caret
                         _state.trackingCaret = YES;
-                        self.panGestureRecognizer.enabled = NO; // disable scroll view
+                        [self _pauseScrollForTracking]; // disable scroll view
                     }
                 }
             }
@@ -2607,7 +2632,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                 if ([self.delegate respondsToSelector:@selector(textViewTouchesMovedWhenTrackingGrabber)]) {
                     [self.delegate textViewTouchesMovedWhenTrackingGrabber];
                 }
-                self.panGestureRecognizer.enabled = NO;
+                [self _pauseScrollForTracking];
                 [self _hideMenu];
                 [self _updateTextRangeByTrackingGrabber];
                 showMagnifierRanged = YES;
@@ -2620,11 +2645,11 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                     [self _hideMenu];
                     if (_verticalForm) {
                         if (_state.touchMoved == kTop || _state.touchMoved == kBottom) {
-                            self.panGestureRecognizer.enabled = NO;
+                            [self _pauseScrollForTracking];
                         }
                     } else {
                         if (_state.touchMoved == kLeft || _state.touchMoved == kRight) {
-                            self.panGestureRecognizer.enabled = NO;
+                            [self _pauseScrollForTracking];
                         }
                     }
                     [self _updateTextRangeByTrackingCaret];
