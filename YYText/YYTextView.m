@@ -1108,10 +1108,11 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     }
 }
 
-/// 只恢复 _pauseScrollForTracking 停掉的那几个，本来就不能滚的不动
+/// 只恢复 _pauseScrollForTracking 停掉的那几个，本来就不能滚的不动。
+/// 按 scrollEnabled 恢复：拖动期间外面把它设成不可滚动的话，这里不会又打开
 - (void)_resumeOuterScrollViews {
     for (UIScrollView *scrollView in _outerScrollViewsPaused) {
-        scrollView.panGestureRecognizer.enabled = YES;
+        scrollView.panGestureRecognizer.enabled = scrollView.scrollEnabled;
     }
     [_outerScrollViewsPaused removeAllObjects];
 }
