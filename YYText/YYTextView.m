@@ -2695,8 +2695,16 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                     [self _updateTextRangeByTrackingCaret];
                     [self _showMenu];
                 } else {
-                    if (_state.showingMenu) [self _hideMenu];
-                    else [self _showMenu];
+                    // 光标的触摸范围放大后，点光标旁边的字也会进到这里。没拖动就按点击处理：
+                    // 光标挪到点的位置；位置没变（点的就是光标）才开关菜单
+                    YYTextRange *oldRange = _trackingRange;
+                    [self _updateTextRangeByTrackingCaret];
+                    if ([oldRange isEqual:_trackingRange]) {
+                        if (_state.showingMenu) [self _hideMenu];
+                        else [self _showMenu];
+                    } else {
+                        [self _hideMenu];
+                    }
                 }
             } else if (_state.trackingGrabber) {
                 if ([self.delegate respondsToSelector:@selector(textViewTouchesEndedWhenTrackingGrabber)]) {

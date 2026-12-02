@@ -18,8 +18,8 @@
 #define kBlinkDuration 0.5
 #define kBlinkFadeDuration 0.2
 #define kBlinkFirstDelay 0.1
-#define kTouchTestExtend 14.0
-#define kTouchDotExtend 7.0
+#define kTouchTestExtend 22.0 // 光标、选区手柄的触摸范围往外扩多少。原来 14，可触摸宽度约 30，不好抓
+#define kTouchDotExtend 12.0 // 手柄圆点那一头再多扩多少。原来 7
 
 
 @implementation YYSelectionGrabberDot
