@@ -2811,7 +2811,13 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
                 [self _updateTextRangeByTrackingPreSelect];
                 if (_trackingRange.asRange.length > 0) {
                     _state.selectedWithoutEdit = YES;
-                    [self _showMenu];
+                    if (self.isEditable) {
+                        // 可编辑的输入框：长按选中文字后顺带进入编辑状态、弹出键盘。
+                        // 要等下面把选区落定之后再做，菜单在进入编辑状态之后出
+                        [self performSelector:@selector(_beginEditingWithSelection) withObject:nil afterDelay:0];
+                    } else {
+                        [self _showMenu];
+                    }
                 } else {
                     [self performSelector:@selector(becomeFirstResponder) withObject:nil afterDelay:0];
                 }
@@ -2920,6 +2926,15 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
         [[NSNotificationCenter defaultCenter] postNotificationName:YYTextViewTextDidBeginEditingNotification object:self];
     }
     return become;
+}
+
+/// 长按选中文字后进入编辑状态，再弹出菜单。进不了（代理不让编辑）就保持「选中但不编辑」，菜单照出。
+/// 键盘弹起、选区被滚到键盘上方之后，_keyboardChanged 会把菜单挪到新位置
+- (void)_beginEditingWithSelection {
+    [self becomeFirstResponder];
+    if (_selectedTextRange.asRange.length > 0) {
+        [self _showMenu];
+    }
 }
 
 - (BOOL)canResignFirstResponder {
