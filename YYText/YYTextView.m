@@ -139,6 +139,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     NSTimer *_longPressTimer;
     NSTimer *_autoScrollTimer;
     NSHashTable<UIScrollView *> *_outerScrollViewsPaused; ///< outer scroll views whose pan is disabled while tracking caret/grabber
+    id _loupeSession; ///< UITextLoupeSession (iOS 17+), the system loupe shown instead of `_magnifierCaret` / `_magnifierRanged`
     CGFloat _autoScrollOffset; ///< current auto scroll offset which shoud add to scroll view
     NSInteger _autoScrollAcceleration; ///< an acceleration coefficient for auto scroll
     NSTimer *_selectionDotFixTimer; ///< fix the selection dot in window if the view is moved by parents
@@ -458,9 +459,52 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     _trackingRange = newRange;
 }
 
+/// iOS 17 起用系统的文字放大镜，代替自己画的 `_magnifierCaret` / `_magnifierRanged`：横向跟手指，纵向跟所在的行。
+/// 返回 NO 表示系统不支持（或竖排），调用方继续用自己画的
+- (BOOL)_showSystemLoupe {
+    if (_verticalForm) return NO;
+    if (@available(iOS 17.0, *)) {
+        YYTextPosition *position = nil;
+        if (_state.trackingGrabber) {
+            YYTextRange *range = _trackingRange ?: _selectedTextRange;
+            position = _state.trackingGrabber == kStart ? range.start : range.end;
+        } else {
+            position = [_innerLayout closestPositionToPoint:[self _convertPointToLayout:_trackingPoint]];
+        }
+        CGRect caret = position ? [self _convertRectFromLayout:[_innerLayout caretRectForPosition:position]] : CGRectNull;
+        if (CGRectIsNull(caret) || CGRectIsEmpty(caret)) {
+            CGFloat height = self.font.lineHeight > 0 ? self.font.lineHeight : 20;
+            caret = CGRectMake(_trackingPoint.x, _trackingPoint.y - height / 2, 2, height);
+        }
+        // 放大镜的坐标给到最外层滚动视图的父视图上，不跟着内容滚、也不会被滚动视图裁掉
+        UIView *space = self;
+        for (UIView *view = self; view; view = view.superview) {
+            if ([view isKindOfClass:[UIScrollView class]] && view.superview) space = view.superview;
+        }
+        CGPoint point = [_containerView convertPoint:CGPointMake(_trackingPoint.x, CGRectGetMidY(caret)) toView:space];
+        CGRect caretRect = [_containerView convertRect:caret toView:space];
+        UITextLoupeSession *session = _loupeSession;
+        if (!session) {
+            session = [UITextLoupeSession beginLoupeSessionAtPoint:point fromSelectionWidgetView:nil inView:space];
+            _loupeSession = session;
+        }
+        [session moveToPoint:point withCaretRect:caretRect trackingCaret:YES];
+        return session != nil;
+    }
+    return NO;
+}
+
+- (void)_hideSystemLoupe {
+    if (@available(iOS 17.0, *)) {
+        [(UITextLoupeSession *)_loupeSession invalidate];
+    }
+    _loupeSession = nil;
+}
+
 /// Show or update `_magnifierCaret` based on `_trackingPoint`, and hide `_magnifierRange`.
 - (void)_showMagnifierCaret {
     if (YYTextIsAppExtension()) return;
+    if ([self _showSystemLoupe]) return;
     
     if (_state.showingMagnifierRanged) {
         _state.showingMagnifierRanged = NO;
@@ -485,6 +529,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
         [self _showMagnifierCaret];
         return;
     }
+    if ([self _showSystemLoupe]) return;
     
     if (_state.showingMagnifierCaret) {
         _state.showingMagnifierCaret = NO;
@@ -555,6 +600,9 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
 - (void)_updateMagnifier {
     if (YYTextIsAppExtension()) return;
     
+    if (_loupeSession) {
+        [self _showSystemLoupe];
+    }
     if (_state.showingMagnifierCaret) {
         [[YYTextEffectWindow sharedWindow] moveMagnifier:_magnifierCaret];
     }
@@ -567,7 +615,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
 - (void)_hideMagnifier {
     if (YYTextIsAppExtension()) return;
     
-    if (_state.showingMagnifierCaret || _state.showingMagnifierRanged) {
+    if (_state.showingMagnifierCaret || _state.showingMagnifierRanged || _loupeSession) {
         // disable touch began temporary to ignore caret animation overlap
         _state.ignoreTouchBegan = YES;
         __weak typeof(self) _self = self;
@@ -585,6 +633,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
         _state.showingMagnifierRanged = NO;
         [[YYTextEffectWindow sharedWindow] hideMagnifier:_magnifierRanged];
     }
+    [self _hideSystemLoupe];
 }
 
 /// Show and update the UIMenuController.
@@ -2082,6 +2131,7 @@ typedef NS_ENUM(NSUInteger, YYTextMoveDirection) {
     [[YYTextEffectWindow sharedWindow] hideSelectionDot:_selectionView];
     [[YYTextEffectWindow sharedWindow] hideMagnifier:_magnifierCaret];
     [[YYTextEffectWindow sharedWindow] hideMagnifier:_magnifierRanged];
+    [self _hideSystemLoupe];
     
     [YYTextDebugOption removeDebugTarget:self];
     
